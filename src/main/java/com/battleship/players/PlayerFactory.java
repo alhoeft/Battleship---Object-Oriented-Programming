@@ -27,8 +27,6 @@ public class PlayerFactory {
                 new ClickTargetingStrategy()
         );
 
-        human.placeFleet(fleetFactory.createStandardFleet());
-
         return human;
     }
 }

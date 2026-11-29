@@ -42,6 +42,9 @@ class BoardTest {
         assertEquals(1, board.getShips().size());
     }
 
+    // Required test 3
+
+
     @Test
     void placeShip_offBottomEdge_returnsFalse() {
         assertFalse(board.placeShip(new Ship(ShipType.CARRIER), new Coordinate(6, 0), Orientation.VERTICAL));

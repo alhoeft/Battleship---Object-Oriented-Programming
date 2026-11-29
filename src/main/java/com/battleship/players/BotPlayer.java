@@ -7,7 +7,6 @@ import com.battleship.strategies.TargetingStrategy;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Random;
 
 public class BotPlayer extends Player {
     private TargetingStrategy targetingStrategy;
