@@ -11,13 +11,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class RandomTargetStrategyTests {
     @Test
-    public void testRandomTargetStrategy(){
-        List<Ship> fleet = new ArrayList<>();
-
-
-    }
-
-    @Test
     public void chooseTargetTest(){
         RandomTargetingStrategy strategy = new RandomTargetingStrategy(new Random(42));
 
