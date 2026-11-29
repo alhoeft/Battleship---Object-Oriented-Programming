@@ -4,12 +4,13 @@ import com.battleship.model.Board;
 import com.battleship.model.Coordinate;
 import com.battleship.model.ShotResult;
 
+import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
 
 public class RandomTargetingStrategy implements TargetingStrategy{
     private final Random random;
-    private Set<Coordinate> alreadyFired;
+    private Set<Coordinate> alreadyFired = new HashSet<>();
 
     public RandomTargetingStrategy(Random random) {
         this.random = random;

@@ -10,6 +10,7 @@ import com.battleship.model.Ship;
 import com.battleship.model.ShipType;
 import com.battleship.players.BotPlayer;
 import com.battleship.players.HumanPlayer;
+import com.battleship.strategies.ClickTargetingStrategy;
 import com.battleship.strategies.RandomPlacementStrategy;
 import com.battleship.strategies.RandomTargetingStrategy;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +32,7 @@ class GameStateResponseTest {
     void setUp() {
         Random random = new Random(42);
         // The human's strategies aren't used here, so null is fine.
-        human = new HumanPlayer("Player", null, null);
+        human = new HumanPlayer("Player", new ClickTargetingStrategy());
         bot = new BotPlayer("Bot", new RandomTargetingStrategy(random), new RandomPlacementStrategy(random));
         bot.placeFleet(new FleetFactory().createStandardFleet());
         game = new Game(human, bot, new FleetFactory().createStandardFleet());

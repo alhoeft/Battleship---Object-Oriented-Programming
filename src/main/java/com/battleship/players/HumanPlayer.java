@@ -3,17 +3,19 @@ package com.battleship.players;
 import com.battleship.model.Coordinate;
 import com.battleship.model.Orientation;
 import com.battleship.model.Ship;
+import com.battleship.strategies.ClickTargetingStrategy;
 import com.battleship.strategies.PlacementStrategy;
 import com.battleship.strategies.TargetingStrategy;
 
 public class HumanPlayer extends Player {
 
-    private final TargetingStrategy targetingStrategy;
+    private final ClickTargetingStrategy clickTargetingStrategy;
     private PlacementStrategy placementStrategy;
+    private Coordinate nextTarget;
 
-    public HumanPlayer(String name, TargetingStrategy targetingStrategy, PlacementStrategy placementStrategy) {
-        super(name, placementStrategy);
-        this.targetingStrategy = targetingStrategy;
+    public HumanPlayer(String name, ClickTargetingStrategy clickTargetingStrategy) {
+        super(name);
+        this.clickTargetingStrategy = clickTargetingStrategy;
     }
 
     public boolean placeShip(Ship ship, Coordinate coordinate, Orientation orientation) {
@@ -22,6 +24,10 @@ public class HumanPlayer extends Player {
 
     @Override
     public Coordinate chooseTarget() {
-        return targetingStrategy.chooseTarget();
+        return clickTargetingStrategy.chooseTarget();
+    }
+
+    public void setNextTarget(Coordinate coordinate){
+        this.nextTarget = coordinate;
     }
 }
