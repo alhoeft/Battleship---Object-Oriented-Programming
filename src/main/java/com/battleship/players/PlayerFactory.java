@@ -24,8 +24,7 @@ public class PlayerFactory {
     public HumanPlayer createHuman(String name) {
         HumanPlayer human = new HumanPlayer(
                 name,
-                new HumanTargetingStrategy(),
-                new HumanPlacementStrategy()
+                new ClickTargetingStrategy()
         );
 
         human.placeFleet(fleetFactory.createStandardFleet());

@@ -7,15 +7,12 @@ import com.battleship.model.ShotResult;
 import com.battleship.strategies.PlacementStrategy;
 
 import java.util.List;
-import java.util.Scanner;
 import java.util.Map;
 import java.util.HashMap;
 
 public abstract class Player {
     private String name;
     private Board board;
-    private Coordinate coordinate;
-    private ShotResult shotResult;
     private Map<Coordinate, ShotResult> shotHistory = new HashMap<>();
     private PlacementStrategy placementStrategy;
 
@@ -23,6 +20,10 @@ public abstract class Player {
         this.name = name;
         this.board = new Board();
         this.placementStrategy = placementStrategy;
+    }
+
+    public Player(String name) {
+        this(name, null);
     }
 
     public String getName() {
@@ -50,6 +51,10 @@ public abstract class Player {
     }
 
     public void placeFleet(List<Ship> fleet) {
+        if (placementStrategy == null) {
+            throw new IllegalStateException("No placement strategy assigned");
+        }
+
         placementStrategy.placeFleet(board, fleet);
     }
 }
