@@ -1,12 +1,7 @@
 package com.battleship.game;
 
 import com.battleship.event.GameEventListener;
-import com.battleship.model.Coordinate;
-import com.battleship.model.GameState;
-import com.battleship.model.Orientation;
-import com.battleship.model.Ship;
-import com.battleship.model.ShipType;
-import com.battleship.model.ShotResult;
+import com.battleship.model.*;
 import com.battleship.players.BotPlayer;
 import com.battleship.players.HumanPlayer;
 import com.battleship.players.Player;
@@ -17,9 +12,6 @@ import java.util.List;
 /**
  * Runs one game of Battleship: ship placement, then alternating shots
  * (human, then bot) until one fleet is sunk.
- *
- * STUB: the public methods match the shared contract, but placement
- * and firing are not implemented yet.
  */
 public class Game {
 
@@ -47,7 +39,33 @@ public class Game {
      * becomes IN_PROGRESS.
      */
     public boolean placeHumanShip(ShipType type, Coordinate start, Orientation orientation) {
-        throw new UnsupportedOperationException("Game.placeHumanShip is not implemented yet");
+        if (state != GameState.PLACING) {
+            throw new IllegalStateException("All ships are already placed.");
+        }
+
+        Ship ship = findShipToPlace(type);
+        if (ship == null) {
+            throw new IllegalArgumentException("Your " + type + " is already placed.");
+        }
+
+        boolean placed = human.placeShip(ship, start, orientation);
+        if (placed) {
+            humanShipsToPlace.remove(ship);
+            if (humanShipsToPlace.isEmpty()) {
+                state = GameState.IN_PROGRESS;
+            }
+        }
+        return placed;
+    }
+
+    /** The unplaced ship of this type, or null if it's already on the board. */
+    private Ship findShipToPlace(ShipType type) {
+        for (Ship ship : humanShipsToPlace) {
+            if (ship.getType() == type) {
+                return ship;
+            }
+        }
+        return null;
     }
 
     /** Ship types the human still has to place, largest first. */
@@ -65,7 +83,70 @@ public class Game {
      * Throws IllegalStateException if called in the wrong phase.
      */
     public ShotResult fire(Coordinate target) {
-        throw new UnsupportedOperationException("Game.fire is not implemented yet");
+        if (state == GameState.PLACING) {
+            throw new IllegalStateException("Place all your ships first.");
+        }
+        if (state == GameState.GAME_OVER) {
+            throw new IllegalStateException("The game is over.");
+        }
+        if (!target.isInBounds(Board.SIZE)) {
+            throw new IllegalArgumentException("That's off the board.");
+        }
+        if (human.hasAlreadyShotAtChosenCoordinate(target)) {
+            throw new IllegalArgumentException("You already fired there.");
+        }
+
+        human.setNextTarget(target);
+        ShotResult result = takeTurn(human, bot);
+
+        if (state == GameState.IN_PROGRESS) {
+            takeTurn(bot, human);
+        }
+        return result;
+    }
+
+    /**
+     * One shot by one player. Game doesn't know or care whether the shooter
+     * is the human or the bot: chooseTarget() does the right thing for each
+     * (Strategy pattern + polymorphism).
+     */
+    private ShotResult takeTurn(Player shooter, Player opponent) {
+        Coordinate target = shooter.chooseTarget();
+        ShotResult result = opponent.getBoard().receiveShot(target);
+        shooter.recordShot(target, result);
+        notifyShot(shooter, target, result);
+
+        if (result == ShotResult.SUNK) {
+            ShipType sunkType = opponent.getBoard().getCell(target).getShip().getType();
+            notifyShipSunk(opponent, sunkType);
+        }
+
+        if (opponent.hasLost()) {
+            winner = shooter;
+            state = GameState.GAME_OVER;
+            notifyGameOver(shooter);
+        }
+        return result;
+    }
+
+    // ---- Observer pattern: tell every listener what happened ----
+
+    private void notifyShot(Player shooter, Coordinate target, ShotResult result) {
+        for (GameEventListener listener : listeners) {
+            listener.onShot(shooter, target, result);
+        }
+    }
+
+    private void notifyShipSunk(Player owner, ShipType type) {
+        for (GameEventListener listener : listeners) {
+            listener.onShipSunk(owner, type);
+        }
+    }
+
+    private void notifyGameOver(Player winner) {
+        for (GameEventListener listener : listeners) {
+            listener.onGameOver(winner);
+        }
     }
 
     public GameState getState() {
