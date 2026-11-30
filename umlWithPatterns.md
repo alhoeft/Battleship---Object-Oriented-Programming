@@ -6,88 +6,147 @@ classDiagram
   class GameController {
     -GameService gameService
     +GameController(GameService)
-    +newGame()
-    +placeShip(type, row, col, orientation)
-    +fire(row, col)
-    +getState()
+    +newGame() GameStateResponse
+    +place(PlaceRequest) GameStateResponse
+    +fire(FireRequest) GameStateResponse
+    +state() GameStateResponse
+    +badRequestBody(HttpMessageNotReadableException) GameStateResponse
   }
   class GameService {
     -PlayerFactory playerFactory
+    -FleetFactory fleetFactory
     -Game game
-    +GameService(PlayerFactory)
-    +startGame()
-    +handlePlaceShip(type, coord, orientation)
-    +handleFire(Coordinate)
+    -MessageLog messageLog
+    +GameService(PlayerFactory, FleetFactory)
+    +newGame() GameStateResponse
+    +placeShip(ShipType, int row, int col, Orientation) GameStateResponse
+    +fire(int row, int col) GameStateResponse
+    +getState() GameStateResponse
   }
-
+  class GameConfig {
+    <<configuration>>
+    +random() Random
+    +fleetFactory() FleetFactory
+    +playerFactory(FleetFactory, Random) PlayerFactory
+  }
+ 
+  %% ---------- Data sent to and from the browser ----------
+  class PlaceRequest {
+    <<record>>
+    ShipType ship
+    int row
+    int col
+    Orientation orientation
+  }
+  class FireRequest {
+    <<record>>
+    int row
+    int col
+  }
+  class GameStateResponse {
+    <<record>>
+    GameState phase
+    List~ShipType~ shipsToPlace
+    String[][] playerBoard
+    String[][] enemyBoard
+    List~String~ messages
+    String winner
+    String error
+    +from(Game, MessageLog)$ GameStateResponse
+    +withError(String) GameStateResponse
+  }
+ 
   %% ---------- Factory pattern ----------
   class PlayerFactory {
     -FleetFactory fleetFactory
+    -Random random
+    +PlayerFactory(FleetFactory, Random)
     +createHuman(String name) HumanPlayer
     +createBot() BotPlayer
   }
   class FleetFactory {
     +createStandardFleet() List~Ship~
   }
-
+ 
   %% ---------- Core game ----------
   class Game {
     -HumanPlayer human
     -BotPlayer bot
-    -Player currentTurn
-    -GameState state
+    -List~Ship~ humanShipsToPlace
     -List~GameEventListener~ listeners
+    -GameState state
+    -Player winner
+    +Game(HumanPlayer, BotPlayer, List~Ship~ humanFleet)
     +addListener(GameEventListener)
-    +takeTurn() ShotResult
-    +switchTurn()
-    +checkWinner() Player
+    +placeHumanShip(ShipType, Coordinate, Orientation) boolean
+    +shipsLeftToPlace() List~ShipType~
+    +fire(Coordinate) ShotResult
+    -takeTurn(Player shooter, Player opponent) ShotResult
+    -notifyShot(Player, Coordinate, ShotResult)
+    -notifyShipSunk(Player, ShipType)
+    -notifyGameOver(Player)
+    +getState() GameState
+    +getWinner() Player
+    +getHuman() HumanPlayer
+    +getBot() BotPlayer
   }
   class Player {
     <<abstract>>
-    #String name
-    #Board board
-    +chooseTarget() Coordinate*
-    +recordResult(Coordinate, ShotResult)
+    -String name
+    -Board board
+    -Map~Coordinate, ShotResult~ shotHistory
+    -PlacementStrategy placementStrategy
+    +getName() String
+    +getBoard() Board
+    +chooseTarget()* Coordinate
+    +recordShot(Coordinate, ShotResult)
     +hasLost() boolean
+    +hasAlreadyShotAtChosenCoordinate(Coordinate) boolean
+    +placeFleet(List~Ship~)
   }
   class HumanPlayer {
-    -Coordinate nextTarget
+    -ClickTargetingStrategy clickTargetingStrategy
+    +HumanPlayer(String, ClickTargetingStrategy)
     +placeShip(Ship, Coordinate, Orientation) boolean
     +setNextTarget(Coordinate)
     +chooseTarget() Coordinate
   }
   class BotPlayer {
-    -TargetingStrategy targeting
-    -PlacementStrategy placement
+    -TargetingStrategy targetingStrategy
     +BotPlayer(String, TargetingStrategy, PlacementStrategy)
-    +placeFleet(List~Ship~)
     +chooseTarget() Coordinate
-    +recordResult(Coordinate, ShotResult)
+    +recordShot(Coordinate, ShotResult)
   }
-
+ 
   %% ---------- Strategy pattern ----------
   class TargetingStrategy {
     <<interface>>
     +chooseTarget() Coordinate
-    +recordResult(Coordinate, ShotResult)
+    +recordShot(Coordinate, ShotResult)
   }
-  class RandomTargeting {
+  class RandomTargetingStrategy {
     -Random random
     -Set~Coordinate~ alreadyFired
-    +RandomTargeting(Random)
+    +RandomTargetingStrategy(Random)
     +chooseTarget() Coordinate
-    +recordResult(Coordinate, ShotResult)
+    +recordShot(Coordinate, ShotResult)
+  }
+  class ClickTargetingStrategy {
+    -Coordinate nextTarget
+    +setNextTarget(Coordinate)
+    +chooseTarget() Coordinate
+    +recordShot(Coordinate, ShotResult)
   }
   class PlacementStrategy {
     <<interface>>
     +placeFleet(Board, List~Ship~)
   }
-  class RandomPlacement {
+  class RandomPlacementStrategy {
     -Random random
-    +RandomPlacement(Random)
+    +RandomPlacementStrategy(Random)
     +placeFleet(Board, List~Ship~)
   }
-
+ 
   %% ---------- Observer pattern ----------
   class GameEventListener {
     <<interface>>
@@ -107,32 +166,41 @@ classDiagram
     +onShipSunk(Player, ShipType)
     +onGameOver(Player)
   }
-
+ 
   %% ---------- Board model ----------
   class Board {
+    +int SIZE$
     -Cell[][] grid
     -List~Ship~ ships
     +placeShip(Ship, Coordinate, Orientation) boolean
     +receiveShot(Coordinate) ShotResult
     +allShipsSunk() boolean
-    +getOpponentView()
+    +getOpponentView() CellView[][]
+    +getOwnView() CellView[][]
+    +getCell(Coordinate) Cell
+    +getShips() List~Ship~
   }
   class Cell {
     -Ship ship
     -boolean hit
+    +hasShip() boolean
+    +isHit() boolean
+    +markHit()
   }
   class Ship {
     -ShipType type
     -int hits
     +hit()
     +isSunk() boolean
+    +getSize() int
   }
   class Coordinate {
     <<record>>
     int row
     int col
+    +isInBounds(int size) boolean
   }
-
+ 
   %% ---------- Enums ----------
   class ShipType {
     <<enumeration>>
@@ -160,31 +228,52 @@ classDiagram
     SUNK
     ALREADY_FIRED
   }
-
+  class CellView {
+    <<enumeration>>
+    UNKNOWN
+    EMPTY
+    HIT
+    MISS
+  }
+ 
   %% ---------- Relationships ----------
   GameController --> GameService
+  GameController ..> PlaceRequest
+  GameController ..> FireRequest
+  GameController ..> GameStateResponse
   GameService --> PlayerFactory
+  GameService --> FleetFactory
   GameService --> Game
+  GameService --> MessageLog
+  GameService ..> ConsoleGameLogger : creates
+  GameService ..> GameStateResponse : returns
+  GameStateResponse ..> Game : reads
+  GameConfig ..> PlayerFactory : provides bean
+  GameConfig ..> FleetFactory : provides bean
+ 
   PlayerFactory --> FleetFactory
   PlayerFactory ..> HumanPlayer : creates
   PlayerFactory ..> BotPlayer : creates
   FleetFactory ..> Ship : creates
-
-  Game *-- "2" Player
+ 
+  Game --> "1" HumanPlayer
+  Game --> "1" BotPlayer
   Game o-- "*" GameEventListener
   Game --> GameState
   Player <|-- HumanPlayer
   Player <|-- BotPlayer
   Player *-- Board
-
+  Player --> "0..1" PlacementStrategy
+ 
+  HumanPlayer --> ClickTargetingStrategy
   BotPlayer --> TargetingStrategy
-  BotPlayer --> PlacementStrategy
-  TargetingStrategy <|.. RandomTargeting
-  PlacementStrategy <|.. RandomPlacement
-
+  TargetingStrategy <|.. RandomTargetingStrategy
+  TargetingStrategy <|.. ClickTargetingStrategy
+  PlacementStrategy <|.. RandomPlacementStrategy
+ 
   GameEventListener <|.. ConsoleGameLogger
   GameEventListener <|.. MessageLog
-
+ 
   Board *-- "100" Cell
   Board *-- "5" Ship
   Cell --> "0..1" Ship
@@ -192,4 +281,6 @@ classDiagram
   Board ..> Coordinate
   Board ..> Orientation
   Board ..> ShotResult
+  Board ..> CellView
 ```
+ 
