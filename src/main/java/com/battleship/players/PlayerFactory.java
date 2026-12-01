@@ -15,7 +15,7 @@ public class PlayerFactory {
 
     public BotPlayer createBot() {
         BotPlayer bot = new BotPlayer("Bot",
-                new RandomTargetingStrategy(random),
+                new HuntTargetingStrategy(random),
                 new RandomPlacementStrategy(random));
         bot.placeFleet(fleetFactory.createStandardFleet());
         return bot;

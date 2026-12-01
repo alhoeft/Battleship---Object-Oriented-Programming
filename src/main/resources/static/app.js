@@ -5,6 +5,7 @@
 const SIZE = 10;
 const ROW_LABELS = "ABCDEFGHIJ";
 const BOT_NAME = "Bot"; // the name PlayerFactory.createBot() gives the bot
+const BOT_DELAY_MS = 900;
 
 let orientation = "HORIZONTAL";
 let current = null;   // the last state the server sent
@@ -23,7 +24,7 @@ const el = {
 
 // ---------- talking to the server ----------
 
-async function send(method, path, body) {
+async function send(method, path, body, handle = render) {
     if (busy) return;
     busy = true;
     try {
@@ -35,7 +36,7 @@ async function send(method, path, body) {
         if (!response.ok) {
             throw new Error("Server returned " + response.status);
         }
-        render(await response.json());
+        await handle(await response.json());
     } catch (err) {
         showError("Can't reach the game server. Is it running?");
         console.error(err);
@@ -53,23 +54,66 @@ function place(row, col) {
 }
 
 function fire(row, col) {
-    send("POST", "fire", { row, col });
+    send("POST", "fire", { row, col }, showTurn);
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// The server answers a shot with BOTH turns already played (yours, then the
+// bot's). To make the bot's turn watchable, draw it in two steps:
+//   1. your shot only (your own board unchanged), with the boards locked
+//   2. after a pause, the bot's shot, with its target cell highlighted
+async function showTurn(state) {
+    const before = current;
+    const newMessages = state.messages.slice(before.messages.length);
+    const botShot = newMessages.findIndex(text => text.startsWith(BOT_NAME + " fired"));
+
+    // Rejected shot, or you won before the bot could reply: nothing to stage.
+    if (state.error || botShot === -1) {
+        render(state);
+        return;
+    }
+
+    render({
+        ...state,
+        phase: "IN_PROGRESS",
+        playerBoard: before.playerBoard,
+        messages: before.messages.concat(newMessages.slice(0, botShot)),
+    }, { botAiming: true });
+
+    await sleep(BOT_DELAY_MS);
+
+    render(state, { botTarget: changedCell(before.playerBoard, state.playerBoard) });
+}
+
+// The one cell that differs between two boards (where the bot just fired).
+function changedCell(oldBoard, newBoard) {
+    for (let row = 0; row < SIZE; row++) {
+        for (let col = 0; col < SIZE; col++) {
+            if (oldBoard[row][col] !== newBoard[row][col]) return { row, col };
+        }
+    }
+    return null;
 }
 
 // ---------- drawing ----------
 
-function render(state) {
+// options.botAiming: true while waiting to show the bot's shot (boards locked)
+// options.botTarget: {row, col} of the bot's latest shot, to highlight it
+function render(state, options = {}) {
     current = state;
-    drawBoard(el.playerBoard, state.playerBoard, state.phase === "PLACING");
-    drawBoard(el.enemyBoard, state.enemyBoard, state.phase === "IN_PROGRESS");
+    drawBoard(el.playerBoard, state.playerBoard, state.phase === "PLACING", options.botTarget);
+    drawBoard(el.enemyBoard, state.enemyBoard, state.phase === "IN_PROGRESS" && !options.botAiming);
     drawStatus(state);
+    if (options.botAiming) {
+        el.status.textContent = "The bot is aiming...";
+    }
     drawMessages(state.messages);
     showError(state.error);
 }
 
 // Builds an 11x11 grid: a header row of 1-10, then rows A-J.
-function drawBoard(container, cells, clickable) {
-    container.replaceChildren();
+function drawBoard(container, cells, clickable, highlight) {    container.replaceChildren();
     container.classList.toggle("clickable", clickable);
 
     container.append(labelCell(""));
@@ -84,6 +128,9 @@ function drawBoard(container, cells, clickable) {
             const cell = document.createElement("button");
             cell.type = "button";
             cell.className = "cell " + value.toLowerCase();
+            if (highlight && highlight.row === row && highlight.col === col) {
+                cell.classList.add("bot-target");
+            }
             cell.dataset.row = row;
             cell.dataset.col = col;
             cell.title = ROW_LABELS[row] + (col + 1);

@@ -227,3 +227,15 @@ button {
     color: var(--accent);
     font-weight: 700;
 }
+
+/* The bot's most recent shot on your board */
+.cell.bot-target {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+    animation: bot-shot 0.6s ease-out;
+}
+
+@keyframes bot-shot {
+    from { transform: scale(1.35); }
+    to   { transform: scale(1); }
+}
