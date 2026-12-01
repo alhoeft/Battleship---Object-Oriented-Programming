@@ -35,7 +35,10 @@ If a move isn't allowed (a ship that runs off the board or overlaps another one)
 - **Strategy:** placement and targeting strategies. The bot uses random ones, and the human uses a click-based targeting strategy.
 - **Factory:** `PlayerFactory` builds both players. `FleetFactory` builds the standard 5-ship fleet.
 - **Observer:** `Game` notifies every `GameEventListener` (`MessageLog`, `ConsoleGameLogger`) after each shot, sink and game over.
-- **Dependency injection:** Spring passes `GameService` into `GameController`, and `GameConfig` provides `Random`, `FleetFactory` and `PlayerFactory` as beans.
+- **MVC (Model-View-Controller):** the **model** is the game logic in `game`, `model` and `players` (`Game`, `Board`, `Ship`, the players and strategies). The **view** is the page in `static/` (`index.html`, `app.js`, `style.css`), which only draws the JSON state it receives. The **controller** is `GameController`, which takes each click from the browser, passes it to `GameService` to update the model, and sends the new state back to the view.
+
+## Dependency injection:
+- Spring passes `GameService` into `GameController`, and `GameConfig` provides `Random`, `FleetFactory` and `PlayerFactory` as beans.
 
 Current Assumptions:
 - board is fixed at 10x10
