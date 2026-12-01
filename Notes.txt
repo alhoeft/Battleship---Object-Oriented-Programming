@@ -1,0 +1,359 @@
+Game Controller
+- The REST layer.
+    - Takes HTTP requests from the frontend and hands each one to GameService.
+    - Contains no game logic itself.
+- @RestController:
+    - Spring registers the class as a controller
+    - Turns every return value into JSON automatically.
+- @RequestMapping("/api/game"): All endpoints share this base path.
+- Constructor injection:
+    - Spring passes in the GameService bean.
+    - The field is final, can't be swapped after construction.
+- The four endpoints:
+    - POST /new: starts a new game.
+    - POST /place: places a ship using ship, row, col and orientation from a PlaceRequest.
+    - POST /fire: fires at a row and col from a FireRequest.
+    - GET /state: returns the current game state without changing it.
+- Every endpoint returns a GameStateResponse w full game state, so frontend just redraws from it.
+- A rejected move still returns HTTP 200, with the error field filled in via withError(...).
+- @ExceptionHandler:
+    - Catches HttpMessageNotReadableException,
+    - Spring throws for malformed JSON or an unknown enum value like "ship":"BOAT".
+    - This is normally a 400 but is a 200 with an error message, keeping convention consistent.
+- @RequestBody: Spring deserializes the JSON body into the request DTOs
+
+Game Service
+- The service layer.
+    - Holds the one active game between requests.
+    - Turns each move into the JSON state the frontend draws.
+    - Sits between GameController and Game.
+- @Service:
+    - Spring creates one instance (singleton bean) and injects it into GameController.
+    - One instance means one shared game for every request.
+- Constructor injection:
+    - Spring passes in PlayerFactory and FleetFactory beans from GameConfig.
+    - Both fields are final.
+    - Constructor calls newGame() so a game exists right away.
+- Fields game and messageLog are not final, replaced on every new game.
+- newGame():
+    - Factory pattern: PlayerFactory creates the HumanPlayer and BotPlayer.
+    - Factory pattern: FleetFactory creates the standard fleet.
+    - Builds a new Game with both players and the fleet.
+    - Observer pattern: registers MessageLog and ConsoleGameLogger as listeners.
+    - Both listeners hear about every shot, sink and win.
+    - Returns the fresh state.
+- placeShip():
+    - Wraps row and col in a Coordinate.
+    - Calls game.placeHumanShip().
+    - Returns false if the ship doesn't fit -> error "Ship doesn't fit there."
+- fire():
+    - Wraps row and col in a Coordinate.
+    - Calls game.fire().
+- Error handling:
+    - Game throws IllegalStateException or IllegalArgumentException with a player-friendly message.
+    - Service catches it and returns current state with that message via withError().
+    - Rejected moves never crash the request.
+- getState(): builds a GameStateResponse from the game and message log with GameStateResponse.from().
+
+Game State Response
+- The DTO (data transfer object).
+    - The JSON every endpoint returns.
+    - Frontend redraws everything from this.
+- record:
+    - Java record = immutable data class.
+    - Java auto-generates the constructor, getters, equals, hashCode, and toString.
+    - Fields can't change after creation.
+    - Spring (Jackson) turns it into JSON automatically.
+- The fields:
+    - phase: current GameState (e.g. placing ships, playing, game over).
+    - shipsToPlace: ships the human still needs to place.
+    - playerBoard: human's own board -> "EMPTY", "SHIP", "HIT", "MISS".
+    - enemyBoard: bot's board as the human sees it -> "UNKNOWN", "HIT", "MISS".
+    - messages: event log from MessageLog.
+    - winner: winner's name, or null until the game is over.
+    - error: short message when a move was rejected, otherwise null.
+- from(Game, MessageLog):
+    - Static factory method that builds the response from a real Game.
+    - Human's board uses getOwnView(), so ships show.
+    - Bot's board uses getOpponentView(), so bot ships stay hidden until hit.
+    - List.copyOf() makes unmodifiable copies, so the response can't change the game.
+    - winner == null ? null : winner.getName() -> ternary that avoids a NullPointerException.
+    - error is always null here.
+- withError(String):
+    - Records can't be changed, so returns a new copy with every field the same plus error message.
+    - Used by GameService and GameController for rejected moves.
+- ownView(Board): converts the human's board to strings via getOwnView().
+- toStrings(Enum<?>[][]): Turns 2D grid of enums (CellView, OwnCellView) into names with .name().
+- Encapsulation: frontend only gets strings, never the real Board or Ship objects.
+
+Game
+- The core game logic, plain Java, no Spring.
+    - Runs one game: ship placement, alternating shots (human, then bot) until one fleet is sunk.
+    - GameService calls into it; it knows nothing about HTTP or JSON.
+- Fields:
+    - human, bot: the two players (final).
+    - humanShipsToPlace: copy of the fleet, shrinks as ships are placed.
+    - listeners: the observers that get notified of events.
+    - state: current phase, starts at PLACING.
+    - winner: null until the game is over.
+- Constructor:
+    - new ArrayList<>(humanFleet) makes a copy, so removing placed ships doesn't change the original list.
+- Game phases (GameState enum):
+    - PLACING -> IN_PROGRESS -> GAME_OVER.
+    - Each public method checks the state first and throws if it's the wrong phase.
+    - This is an enum state machine, not the full State pattern (no separate state classes).
+- placeHumanShip():
+    - Wrong phase -> IllegalStateException "All ships are already placed."
+    - Ship type already placed -> IllegalArgumentException "Your X is already placed."
+    - Calls human.placeShip(), returns false if the ship is off the board or overlaps another ship.
+    - On success, removes the ship from humanShipsToPlace.
+    - When the list is empty, state becomes IN_PROGRESS.
+- findShipToPlace(): loops through unplaced ships, returns the one matching the type or null.
+- shipsLeftToPlace(): returns the ShipTypes still unplaced (largest first, based on fleet order).
+- fire():
+    - Validates first:
+        - PLACING -> IllegalStateException "Place all your ships first."
+        - GAME_OVER -> IllegalStateException "The game is over."
+        - Off the board -> IllegalArgumentException "That's off the board."
+        - Already fired there -> IllegalArgumentException "You already fired there."
+    - human.setNextTarget(target) stores the clicked cell.
+    - takeTurn(human, bot): human shoots.
+    - If the game is still IN_PROGRESS, takeTurn(bot, human): bot shoots back.
+    - Returns the result of the human's shot.
+- takeTurn(shooter, opponent):
+    - Strategy pattern + polymorphism: shooter.chooseTarget() works for either player.
+        - Human returns the stored target.
+        - Bot picks its own target.
+    - Game doesn't know or care which player is shooting.
+    - opponent's board receives the shot -> ShotResult (e.g. HIT, MISS, SUNK).
+    - shooter.recordShot() remembers the shot.
+    - Notifies listeners of the shot.
+    - If SUNK, looks up the ship type from the cell and notifies listeners of the sink.
+    - If the opponent has lost, sets winner, sets GAME_OVER, notifies listeners.
+- Observer pattern:
+    - Game is the subject, listeners implement GameEventListener.
+    - addListener() registers them (MessageLog and ConsoleGameLogger from GameService).
+    - notifyShot(), notifyShipSunk(), notifyGameOver() loop through every listener.
+    - Game doesn't know what listeners do with the events: loose coupling.
+- Getters: getState(), getWinner(), getHuman(), getBot() used by GameStateResponse.
+
+Event Listeners (Observer Pattern)
+- Three files in com.battleship.event:
+    - GameEventListener: the observer interface.
+    - MessageLog: observer that builds messages for the frontend.
+    - ConsoleGameLogger: observer that prints to the console for debugging.
+- How the Observer pattern fits:
+    - Subject: Game, keeps a list of listeners and notifies all of them.
+    - Observers: MessageLog and ConsoleGameLogger.
+    - GameService registers both with game.addListener().
+    - Game only knows the interface, not what each listener does: loose coupling.
+    - Adding a new listener needs no changes to Game (open/closed principle).
+- GameEventListener = Interface with three methods every listener must implement:
+    - onShot(shooter, target, result): called after every shot by either player.
+    - onShipSunk(owner, type): called when a ship sinks, owner = player who lost the ship.
+    - onGameOver(winner): called once when a whole fleet is sunk.
+- MessageLog
+    - Collects player-friendly messages, e.g. "Bot fired at C7: hit!"
+    - messages: final ArrayList, oldest first.
+    - onShot():
+        - Switch expression (arrow syntax) maps ShotResult to text
+        - Adds "<name> fired at <label>: <outcome>".
+    - onShipSunk(): adds "<owner>'s <Ship> was sunk!"
+    - onGameOver(): adds "Game over: <winner> wins!"
+    - getMessages():
+        - Returns Collections.unmodifiableList(messages).
+        - Read-only view, callers can't add or remove messages.
+        - GameStateResponse also uses List.copyOf() to take a snapshot.
+    - label() is overloaded (same name, different parameter types):
+        - label(Coordinate): row -> letter, col -> number, so (2, 6) -> "C7".
+            - (char) ('A' + row) shifts from 'A' by the row number.
+            - col + 1 because columns start at 0 but display starts at 1.
+        - label(ShipType): CARRIER -> "Carrier".
+            - First letter kept, rest lowercased.
+    - Both labels are private static helpers since they don't use any instance data.
+- ConsoleGameLogger
+    - Prints every event with System.out.println() to console
+    - Raw format for debugging, e.g. "Bot fired at (2, 6): HIT".
+    - Not shown to the player.
+    - Shows the benefit of Observer: two listeners react to the same events in different ways.
+
+ Game Config
+ - Spring configuration class.
+     - Tells Spring how to build the plain-Java objects that GameService needs.
+     - Keeps Spring out of the game logic: model, players and game classes have no Spring annotations.
+ - @Configuration: marks the class as a source of bean definitions.
+ - @Bean:
+     - Each method creates one object (bean) that Spring manages.
+     - Spring calls these once at startup.
+     - Beans are singletons
+ - The three beans:
+     - random(): one shared Random object.
+     - fleetFactory(): creates the FleetFactory.
+     - playerFactory(fleetFactory, random):
+         - Spring sees the parameters and passes in the other two beans automatically.
+         - Builds the PlayerFactory with them.
+ - Dependency injection flow:
+     - GameConfig builds Random, FleetFactory, PlayerFactory.
+     - Spring injects FleetFactory and PlayerFactory into GameService's constructor.
+     - Spring injects GameService into GameController's constructor.
+     - No class creates its own dependencies with new.
+ - Why @Bean instead of @Service/@Component on the factories:
+     - Keeps the plain-Java classes free of Spring.
+     - All wiring lives in one place.
+
+ Fleet, Ship and ShipType (Model)
+ - com.battleship.model:
+ - FleetFactory
+    - Factory pattern: hides how a fleet is built behind createStandardFleet().
+    - createStandardFleet():
+        - Makes one new Ship per type.
+        - Returns a new list every call, so each player and each game gets their own ships.
+    - ShipType.values() returns types in declaration order, so fleet is largest first.
+    - Created as a bean in GameConfig and injected into GameService and PlayerFactory.
+ - Ship
+    - Fields:
+        - type: final, the ShipType.
+        - hits: starts at 0, goes up each hit.
+    - hit(): adds one to hits.
+    - isSunk(): true when hits >= the ship's size.
+    - getSize(): delegates to type.getSize(), so size lives in one place.
+    - Ship doesn't store its position: Board's cells hold references to the ship.
+    - Ship doesn't track which cells were hit: the Board blocks repeat shots, so hits can't double count.
+ - ShipType
+ - Enum with a constructor and a field.
+     - CARRIER(5), BATTLESHIP(4), CRUISER(3), SUBMARINE(3), DESTROYER(2).
+     - Each constant passes its size to the private constructor.
+ - size: final, read with getSize().
+ - Enum constructors are always private, so no other ShipTypes can be created.
+
+ Player
+ - Abstract base class for HumanPlayer and BotPlayer.
+ - Fields:
+     - name: shown in messages and as the winner.
+     - board: each player owns their own Board, created in the constructor.
+     - shotHistory: Map<Coordinate, ShotResult> of every shot this player has fired.
+     - placementStrategy: how this player places their fleet (can be null).
+ - Constructors (constructor chaining):
+     - Player(name, placementStrategy): main constructor.
+     - Player(name): calls this(name, null) -> player with no placement strategy.
+     - Human uses no strategy since the user places ships by clicking.
+ - chooseTarget(): abstract: no body here, each subclass must implement it.
+ - recordShot(): saves the shot and its result in shotHistory.
+ - hasLost(): true when board.allShipsSunk(), delegates to Board.
+ - hasAlreadyShotAtChosenCoordinate():
+     - Checks if shotHistory already has that coordinate.
+     - Used by Game.fire() -> "You already fired there."
+     - HashMap lookup works because Coordinate is a record, which auto-generates equals() and hashCode().
+ - placeFleet():
+     - Strategy pattern: hands the board and fleet to the PlacementStrategy.
+     - No strategy -> IllegalStateException "No placement strategy assigned".
+     - Used for the bot (e.g. random placement).
+     - Swapping strategies changes placement without changing Player.
+ - Design patterns here:
+     - Template-style inheritance: shared logic in the parent, chooseTarget() left to subclasses.
+     - Strategy: PlacementStrategy plugged in through the constructor.
+
+Player Factory, BotPlayer, and HumanPlayer
+- Factory pattern: builds fully set-up players so GameService doesn't need to know how.
+- Fields (both final, injected from GameConfig):
+    - fleetFactory: makes the bot's fleet.
+    - random: shared Random passed into the bot's strategies.
+- createBot():
+    - Name "Bot".
+    - Targeting strategy: HuntTargetingStrategy(random), decides where the bot fires.
+    - Placement strategy: RandomPlacementStrategy(random), places ships randomly.
+    - Calls bot.placeFleet() with a new standard fleet right away.
+    - The bot is ready to play as soon as it's created.
+- createHuman(name):
+    - Targeting strategy: ClickTargetingStrategy, fires where the user clicked.
+    - No placement strategy, since the user places ships by clicking.
+    - Human's fleet goes to the Game constructor instead and is placed one ship at a time.
+- Strategy pattern:
+    - Each player gets strategies plugged in at creation.
+    - Two kinds: targeting (where to fire) and placement (where to put ships).
+    - Swapping a strategy (e.g. a smarter bot) only changes this factory, not Player or Game.
+- Why share one Random:
+    - Bot targeting and placement use the same injected Random.
+    - Tests can pass in a seeded Random for repeatable games.
+- Dependency injection: PlayerFactory doesn't create its own FleetFactory or Random, it gets them from Spring.
+
+Strategies
+- Strategy pattern: each behavior is own class behind interface, so can be swapped without changing Player or Game.
+- Two interfaces:
+    - TargetingStrategy: chooseTarget() and recordShot(), decides where to fire.
+    - PlacementStrategy: placeFleet(board, fleet), decides where ships go.
+- Strategies are given to players in PlayerFactory.
+- Random is injected, so tests can use a seeded Random.
+- What each strategy does:
+    - ClickTargetingStrategy (human):
+        - Fires wherever the user clicked, stored with setNextTarget().
+        - recordShot() is empty since it doesn't learn from results.
+    - HuntTargetingStrategy (bot, the one in use):
+        - HUNT mode: fires at a random unused checkerboard cell ((row + col) % 2 == 0).
+            - Every ship is at least 2 long, so it must cover a checkerboard cell -> half the cells to search.
+            - Falls back to any unused cell if checkerboard cells run out.
+        - TARGET mode: after a HIT or SUNK, adds the up/down/left/right neighbors to a queue (Deque).
+            - Fires at queued cells first, skipping ones already fired at.
+            - Follows a ship along its length, goes back to HUNT when the queue is empty.
+        - Keeps following leads after a sink, since neighbors may belong to another ship.
+    - RandomTargetingStrategy (unused alternative):
+        - Picks random cells until it finds one not already fired at (do-while loop).
+    - RandomPlacementStrategy (bot):
+        - For each ship, keeps trying a random cell and orientation until board.placeShip() returns true.
+
+Board
+- One player's 10x10 grid and their ships.
+    - Each Player owns one Board.
+    - Handles placing ships, receiving shots and building views for the frontend.
+- SIZE: public static final int = 10, used everywhere for bounds checks.
+- Fields (both final):
+    - grid: Cell[10][10], each Cell knows if it has a ship and if it's been hit.
+    - ships: every ship placed on this board.
+- Constructor: fills every grid spot with a new Cell, starts with an empty ship list.
+- placeShip(ship, start, orientation):
+    - Two passes: check first, then place.
+    - Pass 1: builds the list of cells the ship would cover.
+        - VERTICAL -> row goes up by i, HORIZONTAL -> col goes up by i (ternaries).
+        - Any cell off the board or already holding a ship -> return false right away.
+    - Pass 2: only runs if every cell is valid, sets the ship on each cell.
+    - Adds the ship to the ships list, returns true.
+    - Why two passes: a bad placement never leaves half a ship on the board.
+    - Used by HumanPlayer.placeShip() and RandomPlacementStrategy.
+- receiveShot(target):
+    - Off the board -> IllegalArgumentException (backup check, Game already checks).
+    - Cell already hit -> ALREADY_FIRED.
+    - Marks the cell hit.
+    - No ship -> MISS.
+    - Ship -> ship.hit(), then SUNK if isSunk() else HIT.
+    - Each cell can only be hit once, so a ship's hits never double count.
+- allShipsSunk(): true only if every ship is sunk, used by Player.hasLost().
+- getOpponentView() -> CellView[][]:
+    - What the enemy sees: UNKNOWN, HIT, MISS.
+    - Unhit cells show UNKNOWN even if they hold a ship -> bot's ships stay hidden.
+- getOwnView() -> OwnCellView[][]:
+    - What the owner sees: EMPTY, SHIP, HIT, MISS.
+- Both views return enums, GameStateResponse turns them into strings.
+- getCell(coordinate): returns the Cell at that row and col.
+- getShips(): returns Collections.unmodifiableList(ships), read-only.
+- Encapsulation: the frontend only ever sees views, never the real grid.
+
+Cell
+- One square on the Board.
+    - Board has a 10x10 grid of Cells.
+    - Stores two things: which ship is here and whether it's been hit.
+- Fields:
+    - ship: the Ship on this cell, null if empty water.
+    - hit: whether this cell has been fired at.
+    - No constructor: Java defaults ship to null and hit to false, so every new Cell is empty and unhit.
+- hasShip(): true if ship != null.
+- isHit(): returns hit.
+- markHit(): sets hit to true, called by Board.receiveShot().
+- getShip(): returns the ship, used to call ship.hit() and to find the sunk ship's type in Game.
+- setShip(): called by Board.placeShip() for each cell the ship covers.
+- Shared references:
+    - All cells a ship covers point to the same Ship object.
+    - A hit on any of those cells calls hit() on that one Ship, so its hit count adds up across cells.
+    - This is how Board knows when a ship is sunk without tracking positions in Ship.
+- Combining hasShip() and isHit() gives the views:
+    - Own view: EMPTY, SHIP, HIT, MISS.
+    - Opponent view: UNKNOWN, HIT, MISS.
