@@ -54,6 +54,8 @@ classDiagram
     String error
     +from(Game, MessageLog)$ GameStateResponse
     +withError(String) GameStateResponse
+    -ownView(Board)$ String[][]
+    -toStrings(Enum[][])$ String[][]
   }
  
   %% ---------- Factory pattern ----------
@@ -176,7 +178,7 @@ classDiagram
     +receiveShot(Coordinate) ShotResult
     +allShipsSunk() boolean
     +getOpponentView() CellView[][]
-    +getOwnView() CellView[][]
+    +getOwnView() OwnCellView[][]
     +getCell(Coordinate) Cell
     +getShips() List~Ship~
   }
@@ -186,13 +188,18 @@ classDiagram
     +hasShip() boolean
     +isHit() boolean
     +markHit()
+    +getShip() Ship
+    +setShip(Ship)
   }
   class Ship {
     -ShipType type
     -int hits
+    +Ship(ShipType)
     +hit()
     +isSunk() boolean
+    +getType() ShipType
     +getSize() int
+    +getHits() int
   }
   class Coordinate {
     <<record>>
@@ -231,7 +238,13 @@ classDiagram
   class CellView {
     <<enumeration>>
     UNKNOWN
+    HIT
+    MISS
+  }
+  class OwnCellView {
+    <<enumeration>>
     EMPTY
+    SHIP
     HIT
     MISS
   }
@@ -248,6 +261,7 @@ classDiagram
   GameService ..> ConsoleGameLogger : creates
   GameService ..> GameStateResponse : returns
   GameStateResponse ..> Game : reads
+  GameStateResponse ..> MessageLog : reads
   GameConfig ..> PlayerFactory : provides bean
   GameConfig ..> FleetFactory : provides bean
  
@@ -281,6 +295,7 @@ classDiagram
   Board ..> Coordinate
   Board ..> Orientation
   Board ..> ShotResult
-  Board ..> CellView
+  Board ..> CellView : opponent view
+  Board ..> OwnCellView : own view
 ```
  
