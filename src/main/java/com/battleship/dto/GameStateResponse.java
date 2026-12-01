@@ -58,19 +58,9 @@ public record GameStateResponse(
      * replace the body with: return toStrings(board.getOwnView());
      * The output is the same, so the front end won't need to change.
      */
+    /** The human's own board, ships included: "EMPTY", "SHIP", "HIT", "MISS". */
     private static String[][] ownView(Board board) {
-        String[][] view = new String[Board.SIZE][Board.SIZE];
-        for (int row = 0; row < Board.SIZE; row++) {
-            for (int col = 0; col < Board.SIZE; col++) {
-                Cell cell = board.getCell(new Coordinate(row, col));
-                if (cell.isHit()) {
-                    view[row][col] = cell.hasShip() ? "HIT" : "MISS";
-                } else {
-                    view[row][col] = cell.hasShip() ? "SHIP" : "EMPTY";
-                }
-            }
-        }
-        return view;
+        return toStrings(board.getOwnView());
     }
 
     // Turns a grid of enum values (CellView, OwnCellView) into their names.

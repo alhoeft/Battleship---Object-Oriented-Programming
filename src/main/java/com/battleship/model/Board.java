@@ -100,17 +100,15 @@ public class Board {
         return Collections.unmodifiableList(ships);
     }
 
-    public CellView[][] getOwnView() {
-        CellView[][] view = new CellView[SIZE][SIZE];
+    public OwnCellView[][] getOwnView() {
+        OwnCellView[][] view = new OwnCellView[SIZE][SIZE];
         for (int row = 0; row < SIZE; row++) {
             for (int col = 0; col < SIZE; col++) {
                 Cell cell = grid[row][col];
-                if (!cell.isHit()) {
-                    view[row][col] = CellView.EMPTY;
-                } else if (cell.hasShip()) {
-                    view[row][col] = CellView.HIT;
+                if (cell.isHit()) {
+                    view[row][col] = cell.hasShip() ? OwnCellView.HIT : OwnCellView.MISS;
                 } else {
-                    view[row][col] = CellView.MISS;
+                    view[row][col] = cell.hasShip() ? OwnCellView.SHIP : OwnCellView.EMPTY;
                 }
             }
         }
