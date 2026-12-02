@@ -486,6 +486,50 @@ Factory Pattern in Battleship
      - One event, many reactions: the frontend log and the console log both update from one notify call.
      - Keeps Game focused on rules, not on formatting messages or printing.
 
+MVC in Battleship
+- The Three Parts
+    - Model: the game data and rules.
+    - View: the frontend that draws the boards and messages.
+    - Controller: GameController, turns HTTP requests into game actions.
+- The Model
+    - com.battleship.model: Board, Cell, Ship, ShipType, Coordinate, FleetFactory.
+    - com.battleship.game: Game, runs placement, turns and win checks.
+    - com.battleship.players: Player, HumanPlayer, BotPlayer, PlayerFactory.
+    - com.battleship.strategies and com.battleship.event: behavior and event logging.
+    - Plain Java, knows nothing about HTTP, JSON or the frontend.
+- The View
+    - The frontend (browser) draws both boards, ships left to place, messages, winner and errors.
+    - Sends moves as JSON requests, e.g. POST /api/game/fire with row and col.
+    - Redraws everything from the GameStateResponse it gets back.
+    - Never sees the real model objects, only strings like "HIT" and "UNKNOWN".
+- The Controller (GameController)
+    - @RestController with base path /api/game.
+    - POST /new, POST /place, POST /fire, GET /state.
+    - @RequestBody turns JSON into PlaceRequest or FireRequest.
+    - Hands each request to GameService, contains no game logic.
+    - @ExceptionHandler turns unreadable JSON into a 200 with an error message.
+- The Layers in Between
+    - GameService (service layer):
+        - Holds the one active game.
+        - Calls the model, catches rule exceptions, attaches error messages.
+    - DTOs (com.battleship.dto):
+        - PlaceRequest, FireRequest: data coming in from the view.
+        - GameStateResponse: data going out to the view.
+        - Board views (getOwnView(), getOpponentView()) hide bot ships before they reach the view.
+- How a Move Flows Through MVC
+    - User clicks an enemy cell -> View sends POST /api/game/fire {row, col}.
+    - Controller -> gameService.fire(row, col).
+    - Service -> game.fire(new Coordinate(row, col)).
+    - Model -> human shoots, bot shoots back, listeners log the events.
+    - Service -> GameStateResponse.from(game, messageLog), or withError() if the move was rejected.
+    - Controller returns it -> Spring turns it into JSON.
+    - View redraws both boards and the message log.
+- Why MVC
+    - Separation of concerns: rules, display and request handling each live in their own place.
+    - The model can be tested without a browser or server.
+    - The frontend could be swapped (e.g. a console UI) without changing the model.
+    - Works with Observer: MessageLog collects events in the model, and the view displays them through GameStateResponse.
+
  Dependency Injection in Battleship
  - The Container (Spring)
      - Spring creates objects (beans) at startup and passes them to the classes that need them.
