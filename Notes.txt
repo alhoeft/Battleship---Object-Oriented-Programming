@@ -1,3 +1,7 @@
+
+==========================================================
+Classes
+==========================================================
 Game Controller
 - The REST layer.
     - Takes HTTP requests from the frontend and hands each one to GameService.
@@ -357,3 +361,161 @@ Cell
 - Combining hasShip() and isHit() gives the views:
     - Own view: EMPTY, SHIP, HIT, MISS.
     - Opponent view: UNKNOWN, HIT, MISS.
+
+==========================================================
+Patterns
+==========================================================
+Strategy Pattern in Battleship
+- The Interfaces (com.battleship.strategies)
+    - TargetingStrategy:
+        - Coordinate chooseTarget(): pick the next cell to fire at.
+        - void recordShot(coordinate, result): learn from the result of a shot.
+    - PlacementStrategy:
+        - void placeFleet(board, fleet): put every ship on the board.
+- Targeting:
+    - ClickTargetingStrategy: returns the cell the user clicked (set with setNextTarget()), ignores results.
+    - HuntTargetingStrategy: HUNT random checkerboard cells, TARGET neighbors after a hit.
+    - RandomTargetingStrategy: random unused cell, not used in the current game.
+- Placement:
+    - RandomPlacementStrategy: random cell and orientation per ship until placeShip() returns true.
+- The Contexts (who holds the strategies)
+    - Player (abstract):
+        - Holds a PlacementStrategy field, set through the constructor.
+        - placeFleet() delegates to placementStrategy.placeFleet(board, fleet).
+        - Throws IllegalStateException if no strategy is set.
+        - chooseTarget() is abstract, each subclass delegates to its targeting strategy.
+    - BotPlayer:
+        - Holds a TargetingStrategy (interface type), so any targeting strategy can be plugged in.
+        - chooseTarget() -> targetingStrategy.chooseTarget().
+        - recordShot() -> super.recordShot() then targetingStrategy.recordShot(), so the strategy learns.
+    - HumanPlayer:
+        - Holds a ClickTargetingStrategy (concrete type), because it needs setNextTarget(), which isn't on the interface.
+        - chooseTarget() -> clickTargetingStrategy.chooseTarget().
+        - No placement strategy (super(name) passes null), since the user places ships by clicking.
+- Where Strategies Get Plugged In (PlayerFactory)
+    - createBot(): new BotPlayer("Bot", new HuntTargetingStrategy(random), new RandomPlacementStrategy(random)), then bot.placeFleet().
+    - createHuman(name): new HumanPlayer(name, new ClickTargetingStrategy()).
+    - Factory chooses the strategies, players just use whatever they're given.
+    - Random is injected from GameConfig, so a seeded Random makes bot behavior testable.
+- How It Runs During a Game
+    - Bot setup: placeFleet() -> RandomPlacementStrategy places all five ships.
+    - Human turn:
+        - Game.fire() -> human.setNextTarget(target) stores the click in ClickTargetingStrategy.
+        - takeTurn(human, bot) -> human.chooseTarget() returns the stored click.
+    - Bot turn:
+        - takeTurn(bot, human) -> bot.chooseTarget() -> HuntTargetingStrategy picks a cell.
+        - After the shot, bot.recordShot() passes the result to HuntTargetingStrategy.
+        - A HIT or SUNK adds neighbors to its queue, so the next shot follows the ship.
+    - Game.takeTurn() never checks if the shooter is human or bot: polymorphism + strategy.
+- Why Strategy
+    - Swap behavior without touching Game or Player, e.g. switch the bot to RandomTargetingStrategy by changing one line in PlayerFactory.
+    - Open/closed principle: add a new strategy (e.g. a harder bot) by adding a class, not editing existing ones.
+    - Each strategy is small and testable on its own.
+    - Composition over inheritance: no need for subclasses like EasyBot and HardBot, the behavior is passed in instead.
+
+Factory Pattern in Battleship
+- The Factories
+    - PlayerFactory (com.battleship.players):
+        - BotPlayer createBot(): builds a ready-to-play bot.
+        - HumanPlayer createHuman(name): builds the human player.
+    - FleetFactory (com.battleship.model):
+        - List<Ship> createStandardFleet(): builds one new Ship per ShipType.
+- Type: simple factory (one class with create methods), not the GoF Factory Method pattern (no subclasses overriding a create method).
+- What PlayerFactory Builds
+    - createBot():
+        - new BotPlayer("Bot", new HuntTargetingStrategy(random), new RandomPlacementStrategy(random)).
+        - Calls bot.placeFleet(fleetFactory.createStandardFleet()), so the bot's ships are already placed.
+    - createHuman(name):
+        - new HumanPlayer(name, new ClickTargetingStrategy()).
+        - No fleet placed, the user places ships by clicking.
+    - Fields (both final, injected): fleetFactory and random.
+- What FleetFactory Builds
+    - Loops through ShipType.values(): CARRIER(5), BATTLESHIP(4), CRUISER(3), SUBMARINE(3), DESTROYER(2).
+    - Returns a new list of new Ships every call, so each player and each game gets their own ships.
+    - Declaration order makes the fleet largest first.
+- Where the Factories Get Created (GameConfig)
+    - fleetFactory(): @Bean, new FleetFactory().
+    - playerFactory(fleetFactory, random): @Bean, Spring passes in the other beans.
+    - PlayerFactory uses FleetFactory: one factory depends on another.
+- Who Uses Them (GameService)
+    - Both factories are injected through GameService's constructor.
+    - newGame():
+        - playerFactory.createHuman("Player").
+        - playerFactory.createBot().
+        - fleetFactory.createStandardFleet() -> passed to new Game() as the human's ships to place.
+- How It Runs During a Game
+    - New game request -> GameService.newGame() -> factories build both players and the human's fleet.
+    - Bot comes out fully set up with strategies and placed ships.
+    - Human comes out with a click strategy and an empty board.
+    - Game gets finished objects and never calls new on players or ships itself.
+- Why Factory
+    - Hides setup details: GameService doesn't need to know which strategies a bot uses or how a fleet is built.
+    - One place to change: a harder bot or a different fleet only changes the factory.
+    - Players always come out fully set up, so no half-built objects.
+    - Works with Strategy: the factory is where strategies get chosen and plugged in.
+    - Works with DI: factories are Spring beans, so their dependencies (Random, FleetFactory) are injected.
+
+ Observer Pattern in Battleship
+ - The Interface (com.battleship.event)
+     - GameEventListener:
+         - void onShot(shooter, target, result): after every shot by either player.
+         - void onShipSunk(owner, type): when a ship sinks, owner = player who lost it.
+         - void onGameOver(winner): once, when a whole fleet is sunk.
+ - The Observers
+     - MessageLog: builds player-friendly messages for the frontend, e.g. "Bot fired at C7: hit!"
+     - ConsoleGameLogger: prints raw events with System.out.println() for debugging.
+ - The Subject (Game)
+     - Holds List<GameEventListener> listeners.
+     - addListener(listener): registers an observer.
+     - notifyShot(), notifyShipSunk(), notifyGameOver(): loop through every listener and call the matching method.
+     - Only knows the interface, never the concrete classes.
+ - Where Observers Get Registered (GameService)
+     - newGame():
+         - messageLog = new MessageLog(), then game.addListener(messageLog).
+         - game.addListener(new ConsoleGameLogger()).
+     - GameService keeps a reference to messageLog so getState() can read its messages.
+ - How It Runs During a Game
+     - takeTurn() fires a shot -> notifyShot() -> every listener's onShot().
+     - Result is SUNK -> notifyShipSunk() with the ship's owner and type.
+     - Opponent has lost -> notifyGameOver() with the winner.
+     - MessageLog adds a message, ConsoleGameLogger prints a line, for the same event.
+     - getState() -> GameStateResponse.from(game, messageLog) -> messages go to the frontend.
+ - Why Observer
+     - Loose coupling: Game doesn't know or care what listeners do with events.
+     - Open/closed principle: add a new listener (e.g. a stats tracker) without editing Game.
+     - One event, many reactions: the frontend log and the console log both update from one notify call.
+     - Keeps Game focused on rules, not on formatting messages or printing.
+
+ Dependency Injection in Battleship
+ - The Container (Spring)
+     - Spring creates objects (beans) at startup and passes them to the classes that need them.
+     - Beans are singletons by default: one shared instance each.
+ - The Bean Definitions (GameConfig)
+     - @Configuration: marks the class as a source of beans.
+     - @Bean random(): one shared Random.
+     - @Bean fleetFactory(): new FleetFactory().
+     - @Bean playerFactory(fleetFactory, random): Spring passes in the other two beans.
+ - Spring-Annotated Classes
+     - @Service GameService: Spring creates it and injects PlayerFactory and FleetFactory.
+     - @RestController GameController: Spring creates it and injects GameService.
+ - The Injection Chain
+     - Random, FleetFactory -> PlayerFactory.
+     - PlayerFactory, FleetFactory -> GameService.
+     - GameService -> GameController.
+ - Constructor Injection
+     - Every dependency comes in through the constructor, e.g. public GameController(GameService gameService).
+     - Fields are final, so they can't be swapped after construction.
+     - No class creates its own dependencies with new.
+ - How It Runs at Startup
+     - Spring reads GameConfig and builds Random, FleetFactory, PlayerFactory.
+     - Spring builds GameService with the factories, and its constructor calls newGame().
+     - Spring builds GameController with GameService.
+     - App is ready: requests hit GameController, which already has everything it needs.
+ - Plain Java Stays Plain
+     - Game, Board, Ship, Player and the strategies have no Spring annotations.
+     - All the wiring lives in GameConfig and the constructors of the Spring classes.
+ - Why Dependency Injection
+     - Loose coupling: classes depend on what they're given, not on how it's built.
+     - Testing: a test can pass in a seeded Random or a fake GameService.
+     - One place to change wiring: GameConfig.
+     - Shared instances: one Random and one of each factory for the whole app.
